@@ -43,8 +43,9 @@ class WorkerFactoryContext:
 
     :param worker_name: Runner-assigned unique name for this worker.
     :param worker_type: The worker type (its key in ``PipelineSpec.workers``).
-        Pass to the worker so its ``type`` / message ``origin`` matches the
-        spec key (the node id used by addressed/job-defined routing).
+        Must be passed to the worker: the runner refuses to start a worker
+        whose ``type`` differs. The job-status worker and job-defined routing
+        identify a producer by this value in the message ``origin``.
     :param stores: Pre-built ``ResultsStoreInterface`` per role (keys
         come from ``WorkerSpec.collections``). Factories that don't use
         them ignore the dict.

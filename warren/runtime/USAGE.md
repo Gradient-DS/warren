@@ -73,7 +73,7 @@ The runner creates a `WorkerFactoryContext` and passes it to each factory functi
 @dataclass(frozen=True)
 class WorkerFactoryContext:
     worker_name: str  # unique instance name
-    worker_type: str  # the spec key (node id for routing)
+    worker_type: str  # the spec key; must be passed to the worker
     stores: dict[str, ResultsStoreInterface]  # pre-built stores per role
     mongo_client: AsyncMongoClient  # for creating additional stores
     redis_client: Redis  # for creating additional stores
@@ -313,11 +313,18 @@ async def create(ctx: WorkerFactoryContext) -> ParserWorker:
 
     return ParserWorker(
         worker_name=ctx.worker_name,
+        worker_type=ctx.worker_type,
         processors=[html_processor, pdf_processor],
         get_document_func=ctx.get_document_func,
         write_store=ctx.stores["write"],
     )
 ```
+
+Pass `worker_type=ctx.worker_type` in every factory, and accept `worker_type` in
+the worker's constructor so it reaches the base class. The runner refuses to
+start a worker whose `type` is not its key in `PipelineSpec.workers`: the
+job-status worker identifies a producer by that key, so results from any other
+type would not count towards job completion.
 
 The pipeline spec then references these factories via lazy-import wrappers:
 

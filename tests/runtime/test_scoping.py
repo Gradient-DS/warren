@@ -48,7 +48,7 @@ def test_runtime_scoping_reaches_stores_and_factory_context() -> None:
 
         async def factory(context: WorkerFactoryContext) -> MessageConsumerInterface:
             contexts.append(context)
-            return _NoopWorker(context.worker_name)
+            return _NoopWorker(context.worker_name, worker_type=context.worker_type)
 
         config = RuntimeConfig.model_validate({"scoping": {"enabled": True, "database_prefix": "test_"}})
         mongo, redis = MongoClient(), RedisClient()

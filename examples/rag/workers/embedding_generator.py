@@ -28,8 +28,9 @@ class EmbeddingGeneratorWorker(FilteringWorkerBase):
         write_store: ResultsStoreInterface,
         api_key: str,
         model: str = "text-embedding-3-small",
+        worker_type: str | None = None,
     ) -> None:
-        super().__init__(worker_name)
+        super().__init__(worker_name, worker_type=worker_type)
         self._read_store = read_store
         self._write_store = write_store
         self._api_key = api_key

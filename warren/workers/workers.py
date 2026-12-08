@@ -48,10 +48,13 @@ class AsyncProcessingWorkerBase(Base, AsyncMessageConsumerInterface, metaclass=A
 
     :param worker_name: Unique instance identifier. It is the ``name`` of
         the worker and ``origin.name`` on its failure envelopes.
-    :param worker_type: Defaults to the class name in snake_case. It is
-        ``origin.type`` on failure envelopes. Set it as ``origin.type`` on
-        results too: ``RoutingPlanRouter`` reads it as the plan node id.
-        Pass ``WorkerFactoryContext.worker_type``.
+    :param worker_type: Under the runtime it must equal the worker's key in
+        ``PipelineSpec.workers``: pass ``WorkerFactoryContext.worker_type``,
+        or the runner refuses to start. It is ``origin.type`` on failure
+        envelopes. Set it as ``origin.type`` on results too: the job-status
+        worker only counts origins that are spec keys, and
+        ``RoutingPlanRouter`` reads it as the plan node id. Defaults to the
+        class name in snake_case, for workers built outside the runtime.
     """
 
     def __init__(

@@ -40,8 +40,9 @@ class PdfParserWorker(FilteringWorkerBase):
         worker_name: str,
         *,
         write_store: ResultsStoreInterface,
+        worker_type: str | None = None,
     ) -> None:
-        super().__init__(worker_name)
+        super().__init__(worker_name, worker_type=worker_type)
         self._write_store = write_store
         self._client = None
 

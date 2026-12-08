@@ -167,6 +167,36 @@ def test_injected_infra_is_used_and_not_closed_by_the_runner() -> None:
     assert asyncio.run(scenario()) == 1
 
 
+def test_runner_refuses_a_worker_whose_type_is_not_its_spec_key() -> None:
+    async def factory(ctx: WorkerFactoryContext) -> MessageConsumerInterface:
+        return _NoopWorker(ctx.worker_name)
+
+    async def scenario() -> None:
+        config = _memory_config()
+        infra = await create_runtime_infrastructure(config)
+        stores = MemoryStoreRegistry()
+        runner = DefaultWorkerRunner(
+            config,
+            "w-0",
+            worker_type="w",
+            worker_spec=WorkerSpec(collections={"write": "out"}, factory=factory),
+            exchange=_EXCHANGE,
+            infra=infra,
+            results_stores={"write": await stores.results_store("out")},
+        )
+        try:
+            await runner.setup()
+        finally:
+            await runner.teardown()
+            await close_runtime_infrastructure(infra)
+
+    with pytest.raises(WarrenError) as excinfo:
+        asyncio.run(scenario())
+    summary = summarize_exception_chain(excinfo.value)
+    assert "type '_noop_worker'" in summary
+    assert "worker_type=ctx.worker_type" in summary
+
+
 def test_memory_runner_without_injected_stores_fails_with_a_pointer() -> None:
     async def scenario() -> None:
         config = _memory_config()

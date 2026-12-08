@@ -40,6 +40,7 @@ from warren.runtime.spec import (
     WorkerFactoryContext,
     WorkerSpec,
 )
+from warren.runtime.validation import PipelineValidationError
 from warren.storage.document_store import (
     DocumentStoreInterface,
     MongoDBDocumentStore,
@@ -426,7 +427,18 @@ class DefaultWorkerRunner(WorkerRunnerBase):
             get_document_func=get_document_func,
             document_store=document_store,
         )
-        return await self._worker_spec.factory(context)
+        worker = await self._worker_spec.factory(context)
+        if worker.type != self._worker_type:
+            # The job-status worker and RoutingPlanRouter identify a producer by
+            # origin.type and only know the spec keys; a different type would
+            # run but never be counted towards job completion.
+            msg = (
+                f"Worker '{self._worker_type}': the factory returned a worker with type '{worker.type}'. "
+                "The worker type must equal its key in PipelineSpec.workers: "
+                "pass worker_type=ctx.worker_type when constructing the worker."
+            )
+            raise PipelineValidationError(msg)
+        return worker
 
     def _create_data_publisher(self) -> PublisherInterface | None:
         """The worker's downstream publisher, or ``None`` if it's terminal."""

@@ -22,8 +22,9 @@ class TextChunkerWorker(FilteringWorkerBase):
         *,
         read_store: ResultsStoreInterface,
         write_store: ResultsStoreInterface,
+        worker_type: str | None = None,
     ) -> None:
-        super().__init__(worker_name)
+        super().__init__(worker_name, worker_type=worker_type)
         self._read_store = read_store
         self._write_store = write_store
 

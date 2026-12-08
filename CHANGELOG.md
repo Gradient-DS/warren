@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] — 2026-12-08
+
+### Fixed
+
+- Jobs never completed in pipelines whose worker factories did not pass
+  `worker_type=ctx.worker_type`. Since 0.7.0 the job-status worker only counts
+  messages whose `origin.type` is a key in `PipelineSpec.workers`, but a worker
+  defaults its type to its class name in snake_case, so its results were
+  skipped with only a warning. The 0.7.0 note that jobs without origin metadata
+  retain their existing behavior did not hold for pipelines started through
+  the runtime. The fanout, topic and RAG examples now pass the type.
+
+### Changed
+
+- A worker runner refuses to start when the worker its factory returns has a
+  `type` other than its key in `PipelineSpec.workers`, and the error names the
+  fix. To upgrade, pass `worker_type=ctx.worker_type` to the worker in each
+  factory, and accept `worker_type` in the constructor of a worker subclass so
+  it reaches the base class. `origin.type` on that worker's messages and in
+  stored job results then changes from the class name to the spec key.
+
 ### Added
 
 - A `docker-compose.yml` at the repository root starts RabbitMQ, MongoDB and

@@ -31,6 +31,7 @@ from warren.runtime.spec import (
 async def _create_pdf_parser(ctx: WorkerFactoryContext) -> MessageConsumerInterface:
     return PdfParserWorker(
         worker_name=ctx.worker_name,
+        worker_type=ctx.worker_type,
         write_store=ctx.stores["write"],
     )
 
@@ -38,6 +39,7 @@ async def _create_pdf_parser(ctx: WorkerFactoryContext) -> MessageConsumerInterf
 async def _create_text_chunker(ctx: WorkerFactoryContext) -> MessageConsumerInterface:
     return TextChunkerWorker(
         worker_name=ctx.worker_name,
+        worker_type=ctx.worker_type,
         read_store=ctx.stores["read"],
         write_store=ctx.stores["write"],
     )
@@ -55,6 +57,7 @@ async def _create_embedding_generator(
         raise RuntimeError(msg)
     return EmbeddingGeneratorWorker(
         worker_name=ctx.worker_name,
+        worker_type=ctx.worker_type,
         read_store=ctx.stores["read"],
         write_store=ctx.stores["write"],
         api_key=api_key,

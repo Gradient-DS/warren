@@ -368,6 +368,31 @@ async def create(ctx: WorkerFactoryContext) -> EmbedderWorker:
     ...
 ```
 
+### S3-compatible object storage
+
+The default `s3` resolver, installed with the `warren[s3]` extra, builds its
+boto3 client from two environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `S3_ENDPOINT_URL` | Endpoint of the object storage, for example `http://localhost:9000` for MinIO or a provider-specific regional endpoint. Leave unset to use AWS S3. |
+| `S3_REGION` | Region used for request signing. Set the provider's region; a local MinIO accepts any value, such as `us-east-1`. |
+
+```bash
+export S3_ENDPOINT_URL=http://localhost:9000
+export S3_REGION=us-east-1
+
+python -m runtime_scripts.start_worker \
+    --pipeline-spec ./my_pipeline \
+    --worker-type parser \
+    --config-file ./my_pipeline/config.yaml \
+    --worker-name parser-1
+```
+
+Both variables are read once, when `create_default_resolvers()` builds the
+client, so export them before the worker process starts. Locations are then
+addressed as usual, for example `s3://documents/report.pdf`.
+
 ## Running workers
 
 Warren provides launcher scripts in `runtime_scripts/`. These handle config loading, worker name generation, error handling, and the setup/run/teardown lifecycle.

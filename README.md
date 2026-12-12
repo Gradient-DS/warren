@@ -49,6 +49,21 @@ Payload resolvers are optional too: `warren[gcs]`, `warren[s3]`, and
 `warren[http]`. Selecting a transport or resolver without its extra raises
 `OptionalDependencyError`.
 
+The `warren[s3]` resolver also works with S3-compatible object storage such as
+MinIO, Scaleway or Ceph. Export the endpoint and signing region before starting
+a worker:
+
+```bash
+export S3_ENDPOINT_URL=http://localhost:9000
+export S3_REGION=us-east-1
+```
+
+`S3_ENDPOINT_URL` replaces the AWS endpoint; leave it unset for AWS S3.
+`S3_REGION` is the region used for request signing — local MinIO accepts any
+value, cloud providers expect their own region name. Both variables are read
+once, when the document resolvers are built, so they must be set before the
+worker starts. `s3://bucket/key` locations then resolve against that endpoint.
+
 The examples below run from a clone:
 
 ```bash

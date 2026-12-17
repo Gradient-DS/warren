@@ -49,6 +49,10 @@ Payload resolvers are optional too: `warren[gcs]`, `warren[s3]`, and
 `warren[http]`. Selecting a transport or resolver without its extra raises
 `OptionalDependencyError`.
 
+The `warren[s3]` resolver also works with S3-compatible storage such as MinIO,
+Scaleway or Ceph: set `S3_ENDPOINT_URL` and `S3_REGION` (see
+[USAGE.md](warren/runtime/USAGE.md#s3-compatible-object-storage)).
+
 The examples below run from a clone:
 
 ```bash

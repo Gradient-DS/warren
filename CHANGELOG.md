@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Documented S3-compatible object storage. The default S3 resolver builds its
+  client from `S3_ENDPOINT_URL` and `S3_REGION`, so MinIO, Scaleway, Ceph and
+  similar endpoints work without extra code; a test now covers both variables.
+
 ## [0.7.1] — 2026-12-08
 
 ### Fixed

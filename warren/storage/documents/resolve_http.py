@@ -34,6 +34,10 @@ Environment overrides, read once at wiring time:
 The body is streamed and the read stops as soon as it passes the cap, so an
 oversized or endless response never has to fit in memory. A
 ``Content-Length`` above the cap is refused before the body is read.
+Redirects are followed here, hop by hop, and a redirect response's body is
+never read. Only ``gzip`` and ``deflate`` are accepted as content encodings,
+and they are decompressed in steps that never produce more than the cap, so
+a small compressed response cannot expand in memory past it.
 
 Which hosts a URL may name is the deploying application's concern: wrap the
 client via ``build_client(transport=...)`` to restrict destinations.
@@ -51,6 +55,7 @@ concern: wrap the client via ``build_client(transport=...)``.
 from typing import cast
 
 import os
+import zlib
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
@@ -58,6 +63,7 @@ import httpx
 
 from warren.storage.documents.interface import (
     DocumentNotFoundError,
+    DocumentResolutionError,
     DocumentThrottledError,
     DocumentTooLargeError,
 )
@@ -222,9 +228,39 @@ async def resolve_http(
     url_location = cast("DocumentURLLocation", location)
 
     safe_url = _redact_url(url_location.url)
-    async with client.stream("GET", url_location.url) as response:
-        _raise_for_response(response, safe_url)
+    request = client.build_request("GET", url_location.url, headers={"Accept-Encoding": _ACCEPT_ENCODING})
+    response = await _send_following_redirects(client, request)
+    try:
+        _raise_for_response(response, _redact_url(response.url))
         return await _read_capped(response, safe_url, max_bytes)
+    finally:
+        await response.aclose()
+
+
+_ACCEPT_ENCODING = "gzip, deflate"
+
+
+async def _send_following_redirects(client: httpx.AsyncClient, request: httpx.Request) -> httpx.Response:
+    """Send ``request`` and follow its redirects without reading their bodies.
+
+    httpx's own redirect handling reads each redirect response in full,
+    beyond any size cap. This follows the client's ``follow_redirects`` and
+    ``max_redirects`` settings instead, closing each redirect unread.
+
+    :return: The final response, open and unread.
+
+    :raises httpx.TooManyRedirects: Past ``client.max_redirects`` hops.
+    """
+    response = await client.send(request, stream=True, follow_redirects=False)
+    hops = 0
+    while client.follow_redirects and response.next_request is not None:
+        await response.aclose()
+        hops += 1
+        if hops > client.max_redirects:
+            msg = f"Exceeded {client.max_redirects} redirects from {_redact_url(request.url)}"
+            raise httpx.TooManyRedirects(msg, request=response.request)
+        response = await client.send(response.next_request, stream=True, follow_redirects=False)
+    return response
 
 
 def _raise_for_response(response: httpx.Response, url: str) -> None:
@@ -268,10 +304,75 @@ async def _read_capped(response: httpx.Response, url: str, max_bytes: int) -> by
     if declared.isdigit() and int(declared) > max_bytes:
         msg = f"Document at URL declares {declared} bytes, over the {max_bytes}-byte cap: {url}"
         raise DocumentTooLargeError(msg)
+    if response.is_stream_consumed:
+        # Built with its content already in memory (as httpx.MockTransport
+        # can return), so there is no raw stream left and it is decoded.
+        content = response.content
+        if len(content) > max_bytes:
+            msg = f"Document at URL exceeds the {max_bytes}-byte cap: {url}"
+            raise DocumentTooLargeError(msg)
+        return content
+    encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
+    decoder = _BoundedDecoder(encoding)
     body = bytearray()
-    async for chunk in response.aiter_bytes():
-        body += chunk
+    async for raw in response.aiter_raw():
+        body += decoder.decode(raw, max_bytes - len(body) + 1)
         if len(body) > max_bytes:
             msg = f"Document at URL exceeds the {max_bytes}-byte cap: {url}"
             raise DocumentTooLargeError(msg)
+    body += decoder.flush(max_bytes - len(body) + 1)
+    if len(body) > max_bytes:
+        msg = f"Document at URL exceeds the {max_bytes}-byte cap: {url}"
+        raise DocumentTooLargeError(msg)
     return bytes(body)
+
+
+class _BoundedDecoder:
+    """Content decoding that never returns more bytes than asked for.
+
+    ``deflate`` is tried as zlib-wrapped first and, as httpx does, falls back
+    to raw deflate when the first chunk has no zlib header.
+
+    :raises DocumentResolutionError: On an encoding other than identity,
+        gzip or deflate, or a body that does not decode.
+    """
+
+    def __init__(self, encoding: str) -> None:
+        self._encoding = encoding
+        self._first = True
+        if encoding in ("", "identity"):
+            self._zlib = None
+        elif encoding in ("gzip", "x-gzip"):
+            self._zlib = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        elif encoding == "deflate":
+            self._zlib = zlib.decompressobj()
+        else:
+            msg = f"Unsupported Content-Encoding {encoding!r}; only gzip and deflate are accepted"
+            raise DocumentResolutionError(msg)
+        self._tail = b""
+
+    def decode(self, data: bytes, limit: int) -> bytes:
+        """Decode ``data`` and return at most ``limit`` bytes of output.
+
+        Input left over once ``limit`` is reached is kept; the caller stops
+        reading at that point, so it is never decoded.
+        """
+        if self._zlib is None:
+            return data[:limit]
+        try:
+            out = self._zlib.decompress(self._tail + data, limit)
+        except zlib.error:
+            if not (self._first and self._encoding == "deflate"):
+                raise DocumentResolutionError("Response body does not decode as " + self._encoding) from None
+            self._zlib = zlib.decompressobj(-zlib.MAX_WBITS)
+            out = self._zlib.decompress(self._tail + data, limit)
+        self._first = False
+        self._tail = self._zlib.unconsumed_tail
+        return out
+
+    def flush(self, limit: int) -> bytes:
+        """Return the decoder's remaining output, at most ``limit`` bytes."""
+        if self._zlib is None:
+            return b""
+        out = self._zlib.decompress(self._tail, limit) if self._tail else b""
+        return out + self._zlib.flush()[: max(0, limit - len(out))]

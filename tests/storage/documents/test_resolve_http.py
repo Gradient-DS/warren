@@ -1,6 +1,8 @@
 """Unit tests for the HTTP(S) document resolver."""
 
 import asyncio
+import gzip
+import zlib
 from datetime import UTC, datetime
 
 import httpx
@@ -10,6 +12,7 @@ from basics.logging_utils import summarize_exception_chain
 from warren.storage.documents.fetcher import CachedDocumentFetcher
 from warren.storage.documents.interface import (
     DocumentNotFoundError,
+    DocumentResolutionError,
     DocumentThrottledError,
     DocumentTooLargeError,
 )
@@ -433,3 +436,124 @@ def test_status_error_wrapped_by_the_fetcher_does_not_carry_the_query_string() -
     with pytest.raises(DocumentResolutionError) as excinfo:
         asyncio.run(run())
     _assert_redacted(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# Redirect bodies and compressed bodies count against the cap
+# ---------------------------------------------------------------------------
+
+
+def test_redirect_bodies_are_not_read() -> None:
+    redirect_body = _Body(b"r" * 1024, count=100)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"Location": "https://example.com/doc.pdf"}, stream=redirect_body)
+        return httpx.Response(200, stream=_Body(b"ok", count=1))
+
+    async def run() -> bytes:
+        async with build_client(transport=httpx.MockTransport(handler)) as client:
+            return await resolve_http(DocumentURLLocation(url="https://example.com/start"), client=client, max_bytes=10)
+
+    assert asyncio.run(run()) == b"ok"
+    assert redirect_body.sent == 0
+
+
+def test_redirect_limit_still_applies_when_following_by_hand() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        hop = int(request.url.path.strip("/") or 0)
+        return httpx.Response(302, headers={"Location": f"https://example.com/{hop + 1}"})
+
+    async def run() -> None:
+        async with build_client(max_redirects=2, transport=httpx.MockTransport(handler)) as client:
+            await resolve_http(DocumentURLLocation(url="https://example.com/0?sig=SECRET"), client=client)
+
+    with pytest.raises(httpx.TooManyRedirects) as excinfo:
+        asyncio.run(run())
+    assert "SECRET" not in str(excinfo.value)
+
+
+def _compressed(payload: bytes, encoding: str) -> bytes:
+    if encoding == "gzip":
+        return gzip.compress(payload)
+    return zlib.compress(payload)
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate"])
+def test_compressed_body_is_decoded(encoding: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Accept-Encoding"] == "gzip, deflate"
+        body = _compressed(b"%PDF-1.7 hello", encoding)
+        return httpx.Response(200, headers={"Content-Encoding": encoding}, stream=_Body(body, count=1))
+
+    async def run() -> bytes:
+        async with _client(handler) as client:
+            return await resolve_http(DocumentURLLocation(url="https://example.com/doc.pdf"), client=client)
+
+    assert asyncio.run(run()) == b"%PDF-1.7 hello"
+
+
+def test_raw_deflate_body_is_decoded() -> None:
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    body = compressor.compress(b"raw deflate") + compressor.flush()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": "deflate"}, stream=_Body(body, count=1))
+
+    async def run() -> bytes:
+        async with _client(handler) as client:
+            return await resolve_http(DocumentURLLocation(url="https://example.com/doc.pdf"), client=client)
+
+    assert asyncio.run(run()) == b"raw deflate"
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate"])
+def test_compression_bomb_is_refused_without_expanding_past_the_cap(
+    encoding: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bomb = _compressed(b"\0" * (16 * 1024 * 1024), encoding)
+    largest: list[int] = []
+    real = zlib.decompressobj
+
+    class Watching:
+        def __init__(self, *args) -> None:
+            self._inner = real(*args)
+
+        def decompress(self, data: bytes, max_length: int = 0) -> bytes:
+            out = self._inner.decompress(data, max_length)
+            largest.append(len(out))
+            return out
+
+        def flush(self) -> bytes:
+            return self._inner.flush()
+
+        @property
+        def unconsumed_tail(self) -> bytes:
+            return self._inner.unconsumed_tail
+
+    monkeypatch.setattr(zlib, "decompressobj", Watching)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": encoding}, stream=_Body(bomb, count=1))
+
+    async def run() -> None:
+        async with _client(handler) as client:
+            await resolve_http(
+                DocumentURLLocation(url="https://example.com/doc.pdf"), client=client, max_bytes=64 * 1024
+            )
+
+    with pytest.raises(DocumentTooLargeError):
+        asyncio.run(run())
+    assert max(largest) <= 64 * 1024 + 1
+
+
+def test_unsupported_content_encoding_is_refused() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Encoding": "br"}, stream=_Body(b"\x1b\x00", count=1))
+
+    async def run() -> None:
+        async with _client(handler) as client:
+            await resolve_http(DocumentURLLocation(url="https://example.com/doc.pdf"), client=client)
+
+    with pytest.raises(DocumentResolutionError, match="Unsupported Content-Encoding"):
+        asyncio.run(run())

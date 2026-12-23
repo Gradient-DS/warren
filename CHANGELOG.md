@@ -25,7 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `url` resolver follows at most 5 redirects (was 20, httpx's default);
   `HTTP_MAX_REDIRECTS` still overrides it.
 - The `url` resolver streams the response and refuses bodies over 256 MiB by
-  default. It used to read any size into memory.
+  default. It used to read any size into memory. The cap counts decoded
+  bytes and is enforced while decompressing, so a small compressed response
+  cannot expand past it; redirect responses are followed without reading
+  their bodies.
+- The `url` resolver asks for `gzip, deflate` only and refuses any other
+  `Content-Encoding` (such as `br` or `zstd`) with `DocumentResolutionError`.
 
 ### Security
 

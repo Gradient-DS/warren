@@ -157,7 +157,8 @@ Warren treats such a delivery as no longer its own — nothing is published
 for it, nothing is settled, one line is logged — because the broker requeues
 every unacked delivery of a closed channel and will redeliver it.
 
-**Redelivery counting.** With `rabbitmq.consumer.max_deliveries` set, a
+**Redelivery counting.** With `rabbitmq.consumer.max_deliveries` set (the
+default is 10; `null` turns counting off and leaves redelivery unbounded), a
 redelivered message (`redelivered=true`) is not processed but replayed
 through the retry worker with `delivery_count` in its body, and dead-lettered
 (hard-failure envelope, reject) once the count exceeds the limit. Every

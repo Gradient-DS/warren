@@ -105,7 +105,9 @@ class RMQConsumerConfig(BaseModel):
     :param max_deliveries: Dead-letter a message after this many broker
         deliveries (the first counts as 1). Every requeue costs one — a
         channel loss mid-flight included — so this is a count of chances.
-        None keeps redelivery unbounded.
+        Defaults to 10, so a message that keeps crashing its worker is
+        dead-lettered instead of redelivered forever. None keeps redelivery
+        unbounded. Counting replays each redelivery through the retry worker.
     :param redelivery_delay: Seconds before a counted redelivery is replayed
         through the retry worker. At least 1: a ``retry_after`` of 0 reads
         as "unset" to the retry policy and would fall back to its default.
@@ -119,7 +121,7 @@ class RMQConsumerConfig(BaseModel):
     prefetch_count: int = 1
     handler_timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     on_shutdown_timeout: float = 30.0
-    max_deliveries: int | None = Field(default=None, ge=1)
+    max_deliveries: int | None = Field(default=10, ge=1)
     redelivery_delay: int = Field(default=5, ge=1)
     queue_arguments: dict[str, Any] | None = None
 

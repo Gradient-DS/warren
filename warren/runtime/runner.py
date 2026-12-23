@@ -168,13 +168,14 @@ def create_default_resolvers(*, path_base_dir: Path | None = None) -> dict[str, 
         # the probe the bare `import httpx` used to be.
         from warren.storage.documents.resolve_http import (
             build_client,
+            max_bytes_from_env,
             resolve_http,
         )
 
         # build_client owns the redirect/timeout policy — see
         # resolve_http's module docstring. Redirects are followed by
         # default; HTTP_FOLLOW_REDIRECTS=false restores httpx's own.
-        resolvers["url"] = partial(resolve_http, client=build_client())
+        resolvers["url"] = partial(resolve_http, client=build_client(), max_bytes=max_bytes_from_env())
     except ImportError:
         # Optional 'http' extra. The 'url' resolver is only attempted,
         # never required — pipelines that never resolve URL documents

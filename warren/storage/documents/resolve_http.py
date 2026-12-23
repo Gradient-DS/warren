@@ -24,11 +24,23 @@ redirect target was the PDF being asked for.
 
 Environment overrides, read once at wiring time:
 
-===========================  ========  =======================================
-``HTTP_FOLLOW_REDIRECTS``    ``true``  set false to restore httpx's own default
-``HTTP_TIMEOUT_S``           ``60``    total request timeout, seconds
-``HTTP_MAX_REDIRECTS``       ``20``    httpx's own default; guards redirect loops
-===========================  ========  =======================================
+===========================  =============  ==================================================
+``HTTP_FOLLOW_REDIRECTS``    ``true``       set false to restore httpx's own default
+``HTTP_TIMEOUT_S``           ``60``         total request timeout, seconds
+``HTTP_MAX_REDIRECTS``       ``5``          redirect hops per request; guards redirect loops
+``HTTP_MAX_BYTES``           ``268435456``  response body cap (256 MiB); larger is a hard failure
+===========================  =============  ==================================================
+
+The body is streamed and the read stops as soon as it passes the cap, so an
+oversized or endless response never has to fit in memory. A
+``Content-Length`` above the cap is refused before the body is read.
+
+Which hosts a URL may name is the deploying application's concern: wrap the
+client via ``build_client(transport=...)`` to restrict destinations.
+
+Error messages name a URL as ``scheme://host[:port]/path`` only: the query
+string of a presigned URL is its credential, and these messages reach logs
+and failure envelopes.
 
 A 429, or a 503 that carries ``Retry-After``, raises
 ``DocumentThrottledError`` so the worker can defer on the server's delay
@@ -47,6 +59,7 @@ import httpx
 from warren.storage.documents.interface import (
     DocumentNotFoundError,
     DocumentThrottledError,
+    DocumentTooLargeError,
 )
 from warren.storage.documents.location import (
     DocumentLocation,
@@ -58,7 +71,8 @@ from warren.storage.documents.location import (
 # behaviour that silently loses documents whose URL is a permalink.
 DEFAULT_FOLLOW_REDIRECTS: bool = True
 DEFAULT_TIMEOUT_S: float = 60.0
-DEFAULT_MAX_REDIRECTS: int = 20
+DEFAULT_MAX_REDIRECTS: int = 5
+DEFAULT_MAX_BYTES: int = 256 * 1024 * 1024
 
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off"})
@@ -89,6 +103,38 @@ def _env_flag(name: str, *, default: bool) -> bool:
         return False
     msg = f"{name} must be one of {sorted(_TRUE | _FALSE)}; got {raw!r}"
     raise ValueError(msg)
+
+
+def max_bytes_from_env() -> int:
+    """Response body cap from ``HTTP_MAX_BYTES``, else ``DEFAULT_MAX_BYTES``.
+
+    Called once at wiring time and bound into ``resolve_http`` with the client.
+
+    :return: The cap in bytes.
+
+    :raises ValueError: If set to something that is not a positive integer.
+    """
+    raw = os.environ.get("HTTP_MAX_BYTES")
+    if raw is None or not raw.strip():
+        return DEFAULT_MAX_BYTES
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if value < 1:
+        msg = f"HTTP_MAX_BYTES must be a positive integer; got {raw!r}"
+        raise ValueError(msg)
+    return value
+
+
+def _redact_url(url: str | httpx.URL) -> str:
+    """Render ``url`` without userinfo, query string or fragment, for messages."""
+    try:
+        parsed = httpx.URL(url)
+    except (httpx.InvalidURL, TypeError):
+        return "<invalid URL>"
+    port = f":{parsed.port}" if parsed.port is not None else ""
+    return f"{parsed.scheme}://{parsed.host}{port}{parsed.path}"
 
 
 def parse_retry_after(value: str | None, *, now: datetime | None = None) -> float | None:
@@ -155,32 +201,77 @@ async def resolve_http(
     location: DocumentLocation,
     *,
     client: httpx.AsyncClient,
+    max_bytes: int = DEFAULT_MAX_BYTES,
 ) -> bytes:
     """Read document bytes from an HTTP(S) URL.
 
     :param location: Must be a DocumentURLLocation.
     :param client: httpx.AsyncClient instance, bound via functools.partial
         at wiring time.
+    :param max_bytes: Largest body accepted, counted after content decoding,
+        so a compressed response cannot expand past it. Bound at wiring time
+        from ``max_bytes_from_env``.
 
     :return: Raw document bytes.
 
     :raises DocumentNotFoundError: If the server responds 404 (hard failure).
     :raises DocumentThrottledError: On 429, or 503 carrying Retry-After (soft failure).
+    :raises DocumentTooLargeError: If the body is, or declares to be, larger
+        than ``max_bytes`` (hard failure).
     """
     url_location = cast("DocumentURLLocation", location)
 
-    response = await client.get(url_location.url)
+    safe_url = _redact_url(url_location.url)
+    async with client.stream("GET", url_location.url) as response:
+        _raise_for_response(response, safe_url)
+        return await _read_capped(response, safe_url, max_bytes)
+
+
+def _raise_for_response(response: httpx.Response, url: str) -> None:
+    """Turn an unsuccessful status into the resolver's error contract.
+
+    Not ``response.raise_for_status()``: its message carries the full URL,
+    query string included. The error is raised outside any ``except`` block,
+    so it has no ``__context__`` that ``summarize_exception_chain`` would
+    print either.
+
+    :param url: The URL as messages may show it (see ``_redact_url``).
+
+    :raises DocumentNotFoundError: On 404.
+    :raises DocumentThrottledError: On 429, or 503 carrying Retry-After.
+    :raises httpx.HTTPStatusError: On any other non-2xx status.
+    """
     if response.status_code == httpx.codes.NOT_FOUND:
-        msg = f"Document not found at URL: {url_location.url}"
+        msg = f"Document not found at URL: {url}"
         raise DocumentNotFoundError(msg)
     if response.status_code == httpx.codes.TOO_MANY_REQUESTS or (
         response.status_code == httpx.codes.SERVICE_UNAVAILABLE and "Retry-After" in response.headers
     ):
-        msg = f"Throttled by {response.url.host} ({response.status_code}): {url_location.url}"
+        msg = f"Throttled by {response.url.host} ({response.status_code}): {url}"
         raise DocumentThrottledError(
             msg,
             retry_after=parse_retry_after(response.headers.get("Retry-After")),
             status_code=response.status_code,
         )
-    response.raise_for_status()
-    return response.content
+    if not response.is_success:
+        msg = f"HTTP {response.status_code} {response.reason_phrase} for URL: {url}"
+        raise httpx.HTTPStatusError(msg, request=response.request, response=response)
+
+
+async def _read_capped(response: httpx.Response, url: str, max_bytes: int) -> bytes:
+    """Read the body, stopping as soon as it passes ``max_bytes``.
+
+    :raises DocumentTooLargeError: If ``Content-Length`` or the bytes read
+        exceed ``max_bytes``.
+    """
+    declared = response.headers.get("Content-Length", "").strip()
+    if declared.isdigit() and int(declared) > max_bytes:
+        msg = f"Document at URL declares {declared} bytes, over the {max_bytes}-byte cap: {url}"
+        raise DocumentTooLargeError(msg)
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body += chunk
+        if len(body) > max_bytes:
+            msg = f"Document at URL exceeds the {max_bytes}-byte cap: {url}"
+            raise DocumentTooLargeError(msg)
+    return bytes(body)

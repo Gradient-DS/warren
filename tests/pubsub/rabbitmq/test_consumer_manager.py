@@ -276,9 +276,31 @@ def test_redelivery_without_control_publisher_is_processed(
     assert "no control publisher to count it" in caplog.text
 
 
+def test_max_deliveries_defaults_to_ten() -> None:
+    assert RMQConsumerConfig().max_deliveries == 10
+
+
+def test_default_config_counts_a_redelivery() -> None:
+    worker = FakeWorker(result=None)
+    control = FakePublisher()
+    manager = make_manager(worker, control_publisher=control)
+    message = FakeIncomingMessage(redelivered=True)
+
+    process(manager, message)
+
+    assert worker.calls == []
+    envelope = control.published[0]
+    assert envelope["data_type"] == "soft-failure"
+    assert envelope["data"][DELIVERY_COUNT_FIELD] == 2
+
+
 def test_max_deliveries_none_ignores_redelivered() -> None:
     worker = FakeWorker(result=None)
-    manager = make_manager(worker, control_publisher=FakePublisher())
+    manager = make_manager(
+        worker,
+        control_publisher=FakePublisher(),
+        consumer_config=RMQConsumerConfig(max_deliveries=None),
+    )
     message = FakeIncomingMessage(redelivered=True)
 
     process(manager, message)

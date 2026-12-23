@@ -11,6 +11,7 @@ from warren.storage.document_store.interface import (
     DocumentNotFoundError,
     DocumentStoreInterface,
     IndexSpec,
+    _require_flat_equality,
 )
 
 
@@ -101,6 +102,7 @@ class MemoryDocumentStore(Base, DocumentStoreInterface):
         self._add_to_indexes(key, stored)
 
     async def update_if(self, doc_id: str, updates: dict, *, expected: dict) -> bool:
+        _require_flat_equality(expected, "MemoryDocumentStore.update_if")
         key = self._require_id(doc_id)
         doc = self._docs.get(key)
         if doc is None or any(doc.get(field) != value for field, value in expected.items()):
@@ -119,10 +121,7 @@ class MemoryDocumentStore(Base, DocumentStoreInterface):
         return copy.deepcopy(self._docs[key])
 
     async def query(self, params: dict, *, sort_by: str | None = None) -> AsyncGenerator[dict, None]:
-        for field, value in params.items():
-            if field.startswith("$") or isinstance(value, dict):
-                msg = f"MemoryDocumentStore.query supports flat equality only, got {field!r}: {value!r}"
-                raise ValueError(msg)
+        _require_flat_equality(params, "MemoryDocumentStore.query")
 
         # Snapshot first: a caller may insert or delete while iterating.
         matches = [
@@ -134,6 +133,8 @@ class MemoryDocumentStore(Base, DocumentStoreInterface):
             yield copy.deepcopy(doc)
 
     async def delete(self, doc_id: str, *, expected: dict | None = None) -> bool:
+        if expected is not None:
+            _require_flat_equality(expected, "MemoryDocumentStore.delete")
         key = self._require_id(doc_id)
         doc = self._docs.get(key)
         if doc is None or any(doc.get(field) != value for field, value in (expected or {}).items()):

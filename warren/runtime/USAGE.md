@@ -102,7 +102,7 @@ rabbitmq:
   consumer:
     prefetch_count: 4
     on_shutdown_timeout: 30.0
-    max_deliveries: 3       # dead-letter after N broker deliveries; unset = unbounded
+    max_deliveries: 10      # dead-letter after N broker deliveries (default 10); null = unbounded
     redelivery_delay: 5     # seconds before a counted redelivery is replayed
     queue_arguments: null   # e.g. {x-queue-type: quorum}; forwarded verbatim
 

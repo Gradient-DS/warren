@@ -10,7 +10,8 @@ Exception hierarchy for error handling in workers::
     DocumentResolutionError          # base (transient or unknown failure)
     ├── DocumentNotFoundError        # the document does not exist
     ├── UnknownLocationTypeError     # no resolver registered
-    └── DocumentThrottledError       # the source asked for a delay
+    ├── DocumentThrottledError       # the source asked for a delay
+    └── DocumentTooLargeError        # the document is over the size cap
 
 None of these errors is a ``SoftFailureException``, so the consumer treats
 each of them as a hard failure. To retry, catch the error in the handler and
@@ -92,6 +93,14 @@ class DocumentThrottledError(DocumentResolutionError):
         super().__init__(message, doc_id=doc_id)
         self.retry_after = retry_after
         self.status_code = status_code
+
+
+class DocumentTooLargeError(DocumentResolutionError):
+    """The document is larger than the resolver's size cap.
+
+    Do not retry it: the document will not shrink on retry. Raise the cap
+    if documents of this size are expected.
+    """
 
 
 ResolveDocumentFunc = Callable[[DocumentLocation], Awaitable[bytes]]

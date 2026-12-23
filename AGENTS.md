@@ -61,3 +61,30 @@ in `pyproject.toml`. Between releases, new work accumulates under
 the PR, then create and publish the GitHub Release `vX.Y.Z` on that merge
 commit on `main`. The publish workflow checks that every distribution
 matches the release tag before uploading.
+
+## Code Review Rules
+
+Lint, formatting and type errors are caught by CI: do not comment on them.
+
+### Correctness and tests
+
+- A behaviour change or bug fix comes with a test that fails without it. Flag a change that weakens, skips or deletes tests to make them pass.
+- Flag errors that are swallowed (a broad `except` or an empty `catch`) where the caller needs to know.
+
+### Scope and readability
+
+Look for the typical problems of AI-written code:
+
+- Code that re-implements a helper the repo already has, or duplicates logic within the change.
+- An abstraction with one implementation and no second user, a wrapper that only forwards, unused parameters, options or branches, and dead code.
+- Changes unrelated to the pull request's description.
+
+### Security
+
+- Message payloads, stored blobs and document references are untrusted. Flag paths, URLs or commands built from them without validation.
+- No credentials in code, examples or logs; examples read them from the environment.
+
+### This repo
+
+- The framework stays application-agnostic: application- or domain-specific logic in `warren/` is P1.
+- A user-visible change adds an entry under `[Unreleased]` in `CHANGELOG.md`.

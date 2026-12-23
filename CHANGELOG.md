@@ -12,6 +12,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented S3-compatible object storage. The default S3 resolver builds its
   client from `S3_ENDPOINT_URL` and `S3_REGION`, so MinIO, Scaleway, Ceph and
   similar endpoints work without extra code; a test now covers both variables.
+- `HTTP_MAX_BYTES` (and `resolve_http(max_bytes=...)`, `max_bytes_from_env`):
+  the `url` resolver's response size cap. A body over the cap, or a
+  `Content-Length` over it, raises `DocumentTooLargeError`.
+
+### Changed
+
+- `rabbitmq.consumer.max_deliveries` defaults to `10` instead of unbounded: a
+  message is dead-lettered after 10 broker deliveries, and every redelivery
+  is replayed through the retry worker to count it. Set it to `null` for the
+  old unbounded behaviour.
+- The `url` resolver follows at most 5 redirects (was 20, httpx's default);
+  `HTTP_MAX_REDIRECTS` still overrides it.
+- The `url` resolver streams the response and refuses bodies over 256 MiB by
+  default. It used to read any size into memory.
+
+### Security
+
+- Error messages from the `url` resolver name a URL as
+  `scheme://host[:port]/path` only. The query string (the signature of a
+  presigned URL), fragment and userinfo no longer reach logs or failure
+  envelopes. Non-2xx statuses still raise `httpx.HTTPStatusError`, now with
+  that redacted message.
+- `MongoDBDocumentStore.query`, and the `expected` filter of `update_if` and
+  `delete`, accept flat equality only, as `MemoryDocumentStore.query` already
+  did: a key starting with `$` or a dict value raises `ValueError`, so a value
+  taken from a message cannot become a MongoDB operator. The memory store
+  checks `expected` the same way.
 
 ## [0.7.1] — 2026-12-08
 

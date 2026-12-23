@@ -25,6 +25,22 @@ class DocumentAlreadyExistsError(ResourceAlreadyExistsError):
     pass
 
 
+def _require_flat_equality(params: dict, operation: str) -> None:
+    """Refuse a filter that is not plain ``field -> value`` equality.
+
+    Filter values often come from message payloads; a backend that reads
+    ``$``-keys or nested dicts as operators would let such a value widen
+    the match. ``operation`` names the caller in the error, such as
+    ``"MongoDBDocumentStore.update_if"``.
+
+    :raises ValueError: On a key starting with ``$`` or a dict value.
+    """
+    for field, value in params.items():
+        if field.startswith("$") or isinstance(value, dict):
+            msg = f"{operation} supports flat equality only, got {field!r}: {value!r}"
+            raise ValueError(msg)
+
+
 class DocumentStoreInterface(Protocol):
     """Async document store interface.
 
@@ -70,9 +86,13 @@ class DocumentStoreInterface(Protocol):
     async def update_if(self, doc_id: str, updates: dict, *, expected: dict) -> bool:
         """Atomically set fields only when the stored values match.
 
-        :param expected: Field values required for the update. A missing field
-            matches None. Conditions are combined with the document ID.
+        :param expected: Field values required for the update, as a flat
+            equality filter like ``query``'s. A missing field matches None.
+            Conditions are combined with the document ID.
         :return: Whether a matching document was updated; never inserts.
+
+        :raises ValueError: If a key of ``expected`` starts with ``$`` or a
+            value is a dict.
         """
         ...
 
@@ -107,10 +127,13 @@ class DocumentStoreInterface(Protocol):
 
         Returns an async generator — callers use ``async for doc in store.query(params)``.
 
-        :param params: Query parameters.
+        :param params: Flat equality filter: field -> value; no operators.
+            A document matches when every field equals its value.
         :param sort_by: Optional field to sort by in ascending order.
 
         :return: Async generator of documents found.
+
+        :raises ValueError: If a key starts with ``$`` or a value is a dict.
         """
         ...
 
@@ -123,10 +146,14 @@ class DocumentStoreInterface(Protocol):
         """Delete a document by its ID.
 
         :param doc_id: Document ID.
-        :param expected: Additional field values required for deletion.
+        :param expected: Additional field values required for deletion, as a
+            flat equality filter like ``query``'s.
 
         :return: True if document existed and was deleted, False if
             it was not found or expected values did not match.
+
+        :raises ValueError: If a key of ``expected`` starts with ``$`` or a
+            value is a dict.
         """
         ...
 

@@ -14,6 +14,7 @@ from warren.storage.document_store.interface import (
     DocumentNotFoundError,
     DocumentStoreInterface,
     IndexSpec,
+    _require_flat_equality,
 )
 from warren.storage.scoping import ScopedDatabase
 
@@ -168,6 +169,7 @@ class MongoDBDocumentStore(Base, DocumentStoreInterface):
 
     async def update_if(self, doc_id: str, updates: dict, *, expected: dict) -> bool:
         """Apply fields atomically if both the ID and expected values match."""
+        _require_flat_equality(expected, "MongoDBDocumentStore.update_if")
         collection = await self._get_collection()
         query = {"$and": [{self._doc_id_field: self._denormalize_doc_id(doc_id)}, expected]}
         result = await collection.update_one(query, {"$set": updates})
@@ -204,8 +206,11 @@ class MongoDBDocumentStore(Base, DocumentStoreInterface):
         :return: True if document existed and was deleted, False if
             document was not found.
 
-        :raises ValueError: If doc_id is None, empty, or invalid format.
+        :raises ValueError: If doc_id is None, empty, or invalid format, or
+            ``expected`` is not a flat equality filter.
         """
+        if expected is not None:
+            _require_flat_equality(expected, "MongoDBDocumentStore.delete")
         collection = await self._get_collection()
         query = {self._doc_id_field: self._denormalize_doc_id(doc_id)}
         if expected is not None:
@@ -242,11 +247,16 @@ class MongoDBDocumentStore(Base, DocumentStoreInterface):
     ) -> AsyncGenerator[dict, None]:
         """Query documents matching the given parameters.
 
-        :param params: MongoDB query parameters.
+        :param params: Flat equality filter: field -> value. Operators are
+            refused, as in ``MemoryDocumentStore``, so a value taken from a
+            message cannot become a MongoDB operator.
         :param sort_by: Optional field to sort by in ascending order.
 
         :return: Async generator yielding matching documents.
+
+        :raises ValueError: If a key starts with ``$`` or a value is a dict.
         """
+        _require_flat_equality(params, "MongoDBDocumentStore.query")
         collection = await self._get_collection()
         cursor = collection.find(params)
         if sort_by is not None:

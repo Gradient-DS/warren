@@ -245,7 +245,8 @@ async def _send_following_redirects(client: httpx.AsyncClient, request: httpx.Re
 
     httpx's own redirect handling reads each redirect response in full,
     beyond any size cap. This follows the client's ``follow_redirects`` and
-    ``max_redirects`` settings instead, closing each redirect unread.
+    ``max_redirects`` settings instead, closing each redirect unread, and,
+    like httpx, never sends credentials to another origin.
 
     :return: The final response, open and unread.
 
@@ -259,7 +260,10 @@ async def _send_following_redirects(client: httpx.AsyncClient, request: httpx.Re
         if hops > client.max_redirects:
             msg = f"Exceeded {client.max_redirects} redirects from {_redact_url(request.url)}"
             raise httpx.TooManyRedirects(msg, request=response.request)
-        response = await client.send(response.next_request, stream=True, follow_redirects=False)
+        # auth=None: httpx's next_request already keeps Authorization within
+        # the origin and drops it across origins; the client's auth must not
+        # be applied again on top, or a redirect could carry it elsewhere.
+        response = await client.send(response.next_request, stream=True, follow_redirects=False, auth=None)
     return response
 
 

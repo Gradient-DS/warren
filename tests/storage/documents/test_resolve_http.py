@@ -557,3 +557,26 @@ def test_unsupported_content_encoding_is_refused() -> None:
 
     with pytest.raises(DocumentResolutionError, match="Unsupported Content-Encoding"):
         asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("target", "expect_auth"),
+    [("https://other.test/doc.pdf", False), ("https://example.com/doc.pdf", True)],
+)
+def test_client_credentials_do_not_follow_a_cross_origin_redirect(target: str, expect_auth: bool) -> None:
+    seen: dict[str, str | None] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/start":
+            return httpx.Response(302, headers={"Location": target})
+        seen[str(request.url)] = request.headers.get("Authorization")
+        return httpx.Response(200, stream=_Body(b"ok", count=1))
+
+    async def run() -> bytes:
+        async with httpx.AsyncClient(
+            auth=("user", "secret"), follow_redirects=True, transport=httpx.MockTransport(handler)
+        ) as client:
+            return await resolve_http(DocumentURLLocation(url="https://example.com/start"), client=client)
+
+    assert asyncio.run(run()) == b"ok"
+    assert (seen[target] is not None) is expect_auth
